@@ -1,5 +1,6 @@
 package de.ids_mannheim.korapxmltools.formatters
 
+import de.ids_mannheim.korapxmltools.NamedEntities
 import de.ids_mannheim.korapxmltools.KorapXmlTool
 import java.util.SortedSet
 
@@ -232,8 +233,9 @@ object KrillJsonPatcher {
 
         // Named-entity spans and projected bare token tags for this foundry
         val sortNeAlternatives = (textData.namedEntityFileCountByFoundry[foundry] ?: 1) > 1
+        val spanLayer = textData.spanLayerByFoundry[foundry] ?: "ne"
         val (neSpans, neTokenTagsByIndex) = KrillJsonGenerator.resolveNamedEntitiesForFoundry(
-            prefix, textData.namedEntitySpansByFoundry[foundry], sortNeAlternatives, tokens, sentences
+            prefix, textData.namedEntitySpansByFoundry[foundry], sortNeAlternatives, tokens, sentences, spanLayer
         )
 
         // Structural spans of this foundry (sentences "f/s:s", constituency "f/c:X") + NE spans
@@ -281,7 +283,7 @@ object KrillJsonPatcher {
 
         val morphoLayers = KrillJsonGenerator.computeFoundryLayers(foundry, morphoSpans?.values)
         if (neSpans.isNotEmpty()) {
-            morphoLayers.add("ne=tokens")
+            morphoLayers.add("$spanLayer=tokens")
         }
 
         return FoundryContribution(
@@ -350,7 +352,7 @@ object KrillJsonPatcher {
     private fun layerKind(layer: String): LayerKind = when (layer.substringBefore('=')) {
         "s", "sentences" -> LayerKind.SENTENCES
         "c", "structure" -> LayerKind.CONSTITUENCY
-        "ne", "namedentities" -> LayerKind.NAMED_ENTITIES
+        "ne", "namedentities", in NamedEntities.OTHER_SPAN_LAYERS -> LayerKind.NAMED_ENTITIES
         else -> LayerKind.MORPHO
     }
 
@@ -515,7 +517,8 @@ object KrillJsonPatcher {
         kept.forEach {
             val name = it.substringBefore('/')
             val layer = it.substringAfter('/', "")
-            if (layer == "morpho" || layer == "dependency" || layer == "namedentities") {
+            if (layer == "morpho" || layer == "dependency" || layer == "namedentities" ||
+                layer in NamedEntities.OTHER_SPAN_LAYERS) {
                 annLayers.getOrPut(name) { sortedSetOf() }.add(layer)
             }
         }
@@ -525,8 +528,10 @@ object KrillJsonPatcher {
         if (c.morphoLayers.isNotEmpty()) {
             val layers = annLayers.getOrPut(c.fullName) { sortedSetOf() }
             if (c.morphoLayers.any { it == "d=rels" }) layers.add("dependency")
-            if (c.morphoLayers.any { it == "ne=tokens" }) layers.add("namedentities")
-            if (c.morphoLayers.any { it != "d=rels" && it != "ne=tokens" }) layers.add("morpho")
+            val spanLayers = c.morphoLayers.map { it.substringBefore('=') }
+                .filter { it == "ne" || it in NamedEntities.OTHER_SPAN_LAYERS }
+            spanLayers.forEach { layers.add(NamedEntities.spanLayerSummaryName(it)) }
+            if (c.morphoLayers.any { it != "d=rels" && it.substringBefore('=') !in spanLayers }) layers.add("morpho")
         }
 
         // dereko block stays as-is (order is fixed)

@@ -409,6 +409,22 @@ is written. The foundry is determined as [above](#annotate-with-any-external-con
 
 BIO/IO tags from the external tool are collapsed into multi-token entity spans with bare class names (`PER`, `LOC`, `ORG`, `MISC`), so `<monapipe/ne=PER>` matches full names and `[monapipe/ne=PER]` matches every token inside one.
 
+### Mark direct speech with an external CoNLL-U Plus tool
+
+Span annotations other than named entities use the same mechanism with their own column and layer. A `SPEECH`
+column, namespaced as CoNLL-U Plus requires (e.g. `QM:SPEECH`), is written to `<foundry>/speech.xml` and indexed as
+`<foundry>/speech:<tag>`. As in all span columns, `*` (CoNLL-U Plus's value for "known to be empty"), `_` and `O`
+mark tokens outside any span. For example,
+[conllu-speech](https://github.com/KorAP/conllu-speech) marks direct speech
+by its quotation marks (`B-direct`/`I-direct`):
+
+```shell script
+./build/bin/korapxmltool -t zip -F qm -A "conllu-speech" ./app/src/test/resources/wud24_sample.zip
+```
+
+In KorAP, `<qm/speech=direct>` then matches a speech (one span per sentence, as spans end at sentence boundaries)
+and `[qm/speech=direct]` every token inside one. As with NE, a foundry has one such span layer.
+
 ### Parse using the integrated Maltparser directly to a new KorAP-XML ZIP file
 
 You need to download the pre-trained MaltParser models from the [MaltParser model repository](http://www.maltparser.org/mco/mco.html).

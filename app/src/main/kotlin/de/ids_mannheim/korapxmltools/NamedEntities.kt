@@ -36,6 +36,27 @@ data class ResolvedNamedEntitySpan(
  */
 object NamedEntities {
 
+    /**
+     * Span layers other than named entities that use the same format: read from the CoNLL-U Plus
+     * column of the same name, with the namespace CoNLL-U Plus requires (e.g. QM:SPEECH), written to `<foundry>/<layer>.xml` and indexed as
+     * `<foundry>/<layer>:<tag>` (e.g. direct speech from conllu-speech as `qm/speech:direct`).
+     */
+    val OTHER_SPAN_LAYERS = setOf("speech")
+
+    /** Span layer of a CoNLL-U Plus column ("NER", "MONAPIPE:NE" -> "ne"; "QM:SPEECH" -> "speech"), or null. */
+    fun spanLayerOfColumn(name: String): String? =
+        when (val bare = name.uppercase().substringAfterLast(':')) {
+            "NE", "NER" -> "ne"
+            else -> bare.lowercase().takeIf { it in OTHER_SPAN_LAYERS }
+        }
+
+    /** Span layer of a KorAP-XML file name ("ne_hgc_175m_600.xml" -> "ne", "speech.xml" -> "speech"). */
+    fun spanLayerOfFile(fileName: String): String =
+        fileName.removeSuffix(".xml").takeIf { it in OTHER_SPAN_LAYERS } ?: "ne"
+
+    /** Name of a span layer in the "foundries" summary ("ne" -> "namedentities"). */
+    fun spanLayerSummaryName(layer: String): String = if (layer == "ne") "namedentities" else layer
+
     enum class Boundary { BEGIN, CONTINUE, SINGLE, UNMARKED }
 
     data class ParsedTag(
@@ -88,11 +109,11 @@ object NamedEntities {
 
     /**
      * Parse one raw NER token tag (BIO, BILOU/BIOES, IO, or bare) into its boundary role
-     * and normalized bare class name. Returns null for outside/empty tags (`O`, `_`, blank).
+     * and normalized bare class name. Returns null for outside/empty tags (`O`, `_`, `*`, blank).
      */
     fun parseTag(raw: String): ParsedTag? {
         val trimmed = raw.trim()
-        if (trimmed.isEmpty() || trimmed == "_" || trimmed == "O") return null
+        if (trimmed.isEmpty() || trimmed == "_" || trimmed == "*" || trimmed == "O") return null
         val m = BIO_PREFIX_REGEX.matchEntire(trimmed)
         if (m != null) {
             val prefix = m.groupValues[1]

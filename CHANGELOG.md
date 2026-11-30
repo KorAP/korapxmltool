@@ -1,5 +1,12 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+
+- Span layers other than named entities: a CoNLL-U Plus `SPEECH` column, optionally namespaced (e.g. `QM:SPEECH` from conllu-speech via `-A`), is written to `<foundry>/speech.xml` in the `ne.xml` span format and indexed in Krill export and tar merge mode as `<>:<foundry>/speech:<tag>` and `<foundry>/speech:<tag>`, so direct speech can be queried as `<qm/speech=direct>` or `[qm/speech=direct]` instead of misusing the `ne` layer.
+- Span columns (NE and others) accept `*`, CoNLL-U Plus's recommended value for "known to be empty", like `_` and `O`.
+
 ## [v4.4.1] - 2026-11-25
 
 ### Fixed

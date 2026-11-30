@@ -243,7 +243,8 @@ object KorapXmlFormatter : OutputFormatter {
         morpho: Map<String, MorphoSpan>,
         dBuilder: DocumentBuilder,
         tokens: Array<Span>? = null,
-        sentences: Array<Span>? = null
+        sentences: Array<Span>? = null,
+        spanLayer: String = "ne"
     ): Document {
         val doc: Document = dBuilder.newDocument()
 
@@ -277,17 +278,17 @@ object KorapXmlFormatter : OutputFormatter {
 
         entitySpans.forEachIndexed { idx, entity ->
             val spanNode = doc.createElement("span")
-            spanNode.setAttribute("id", "ne_${idx + 1}")
+            spanNode.setAttribute("id", "${spanLayer}_${idx + 1}")
             spanNode.setAttribute("from", entity.from.toString())
             spanNode.setAttribute("to", entity.to.toString())
 
             entity.tags.forEach { tag ->
                 val fs = doc.createElement("fs")
-                fs.setAttribute("type", "ne")
+                fs.setAttribute("type", spanLayer)
                 fs.setAttribute("xmlns", "http://www.tei-c.org/ns/1.0")
                 spanNode.appendChild(fs)
                 val f = doc.createElement("f")
-                f.setAttribute("name", "ne")
+                f.setAttribute("name", spanLayer)
                 fs.appendChild(f)
                 val innerFs = doc.createElement("fs")
                 f.appendChild(innerFs)
@@ -304,7 +305,8 @@ object KorapXmlFormatter : OutputFormatter {
     }
 
     /**
-     * Stream named-entity annotations as a KorAP-XML ne.xml layer.
+     * Stream named-entity annotations as a KorAP-XML ne.xml layer, or another span layer in the
+     * same format (e.g. speech.xml) with [layer] as its feature structure type.
      */
     fun formatNamedEntitiesToStream(
         docId: String,
@@ -312,9 +314,10 @@ object KorapXmlFormatter : OutputFormatter {
         dBuilder: DocumentBuilder,
         out: OutputStream,
         tokens: Array<Span>? = null,
-        sentences: Array<Span>? = null
+        sentences: Array<Span>? = null,
+        layer: String = "ne"
     ) {
-        transformToStream(buildNamedEntitiesDocument(docId, morpho, dBuilder, tokens, sentences), out)
+        transformToStream(buildNamedEntitiesDocument(docId, morpho, dBuilder, tokens, sentences, layer), out)
     }
 
     /**

@@ -55,6 +55,8 @@ object KrillJsonGenerator {
         var namedEntitySpansByFoundry: MutableMap<String, MutableList<NamedEntitySpan>> = mutableMapOf(),
         var namedEntityCollectedByFoundry: MutableSet<String> = mutableSetOf(),
         var namedEntityFileCountByFoundry: MutableMap<String, Int> = mutableMapOf(),
+        // Layer of each foundry's span annotations: "ne", or another span layer such as "speech"
+        var spanLayerByFoundry: MutableMap<String, String> = mutableMapOf(),
         // Extra metadata fields derived from stand-off metadata files, already
         // resolved to their final Krill type/value (see StandoffMetadata).
         var standoffFields: MutableList<StandoffField> = mutableListOf()
@@ -276,7 +278,8 @@ object KrillJsonGenerator {
         rawSpans: List<NamedEntitySpan>?,
         sortAlternatives: Boolean,
         tokens: List<Span>,
-        sentences: Array<Span>?
+        sentences: Array<Span>?,
+        layer: String = "ne"
     ): Pair<List<StructureSpan>, Map<Int, List<String>>> {
         if (prefix == null || rawSpans.isNullOrEmpty() || tokens.isEmpty()) {
             return emptyList<StructureSpan>() to emptyMap()
@@ -290,7 +293,7 @@ object KrillJsonGenerator {
             val escaped = ne.tag.escapeKrillValue()
             spans.add(
                 StructureSpan(
-                    layer = "$prefix/ne:$escaped",
+                    layer = "$prefix/$layer:$escaped",
                     from = ne.from,
                     to = ne.to,
                     tokenFrom = ne.tokenFrom,
@@ -298,7 +301,7 @@ object KrillJsonGenerator {
                     depth = ne.depth
                 )
             )
-            val term = "$prefix/ne:$escaped"
+            val term = "$prefix/$layer:$escaped"
             for (tokIdx in ne.tokenFrom until ne.tokenTo) {
                 val list = tokenTags.getOrPut(tokIdx) { mutableListOf() }
                 if (term !in list) list.add(term)
@@ -699,7 +702,8 @@ object KrillJsonGenerator {
                 val shortFoundry = foundryPrefix(foundry)
                 val sortAlternatives = (textData.namedEntityFileCountByFoundry[foundry] ?: 1) > 1
                 foundry to resolveNamedEntitiesForFoundry(
-                    shortFoundry, rawSpans, sortAlternatives, resolvedTokens, textData.sentences
+                    shortFoundry, rawSpans, sortAlternatives, resolvedTokens, textData.sentences,
+                    textData.spanLayerByFoundry[foundry] ?: "ne"
                 )
             }
 
@@ -712,7 +716,7 @@ object KrillJsonGenerator {
                 val layers = foundryLayers.getOrPut(shortFoundry) { mutableSetOf() }
                 layers.addAll(computeFoundryLayers(foundry, textData.morphoByFoundry[foundry]?.values))
                 if (resolvedNeByFoundry[foundry]?.first?.isNotEmpty() == true) {
-                    layers.add("ne=tokens")
+                    layers.add("${textData.spanLayerByFoundry[foundry] ?: "ne"}=tokens")
                 }
             }
         }
@@ -841,7 +845,8 @@ object KrillJsonGenerator {
         val resolvedNeByFoundry = preResolvedNe ?: textData.namedEntitySpansByFoundry.entries.associate { (foundry, rawSpans) ->
             val shortFoundry = foundryPrefix(foundry)
             val sortAlternatives = (textData.namedEntityFileCountByFoundry[foundry] ?: 1) > 1
-            foundry to resolveNamedEntitiesForFoundry(shortFoundry, rawSpans, sortAlternatives, tokens, textData.sentences)
+            foundry to resolveNamedEntitiesForFoundry(shortFoundry, rawSpans, sortAlternatives, tokens, textData.sentences,
+                textData.spanLayerByFoundry[foundry] ?: "ne")
         }
         data class FoundryMorphoData(
             val foundry: String,

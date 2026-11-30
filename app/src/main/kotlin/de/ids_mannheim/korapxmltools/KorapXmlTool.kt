@@ -62,9 +62,12 @@ import javax.xml.stream.XMLStreamReader
 val ZIP_ENTRY_UNIX_MODE = parseInt("644", 8)
 
 // Named-entity layers: ne.xml, CoreNLP's model-specific ne_<model>.xml
-// (e.g. ne_dewac_175m_600.xml), namedentities.xml, and NKJP's named.xml
-private const val NAMED_ENTITY_FILES = "/ne|/ne_[^/]*|/namedentities|/named"
-private val NAMED_ENTITY_FILE_NAME = Regex("(ne|ne_[^/]*|namedentities|named)\\.xml")
+// (e.g. ne_dewac_175m_600.xml), namedentities.xml, and NKJP's named.xml,
+// plus other span layers in the same format (e.g. speech.xml)
+private val NAMED_ENTITY_FILES =
+    "/ne|/ne_[^/]*|/namedentities|/named" + NamedEntities.OTHER_SPAN_LAYERS.joinToString("") { "|/$it" }
+private val NAMED_ENTITY_FILE_NAME =
+    Regex("(ne|ne_[^/]*|namedentities|named" + NamedEntities.OTHER_SPAN_LAYERS.joinToString("") { "|$it" } + ")\\.xml")
 
 /**
  * "|"-separated named-entity alternatives without "_" and duplicates. Like POS
@@ -72,7 +75,8 @@ private val NAMED_ENTITY_FILE_NAME = Regex("(ne|ne_[^/]*|namedentities|named)\\.
  * NE layer files of one foundry, so the result does not depend on the file order.
  */
 internal fun mergeNamedEntities(values: List<String?>, sorted: Boolean = false): String {
-    val tags = values.filterNotNull().flatMap { it.split("|") }.filter { it.isNotEmpty() && it != "_" }.distinct()
+    // "*" is CoNLL-U Plus's recommended value for "known to be empty", "_" for "underspecified"
+    val tags = values.filterNotNull().flatMap { it.split("|") }.filter { it.isNotEmpty() && it != "_" && it != "*" }.distinct()
     return (if (sorted) tags.sorted() else tags).joinToString("|").ifEmpty { "_" }
 }
 
@@ -4185,7 +4189,7 @@ class KorapXmlTool : Callable<Int> {
                         // ZIP's (e.g. corenlp/ne.xml next to marmot/morpho.xml from -T marmot -N corenlp)
                         val neDir = zipEntry.name.substringBeforeLast('/', "").substringAfterLast('/')
                         val neFoundry = if (neDir.isEmpty() || neDir == "base") getFoundryForLayer(annotationFoundry, "morpho") else neDir
-                        collectKrillNamedEntityData(docId, neFoundry, extractNamedEntitySpansStax(reader))
+                        collectKrillNamedEntityData(docId, neFoundry, extractNamedEntitySpansStax(reader), NamedEntities.spanLayerOfFile(fileName))
                     }
                 }
             }
@@ -5530,15 +5534,18 @@ class KorapXmlTool : Callable<Int> {
         val deps = index["DEPS"]
         val misc = index["MISC"]
         // Named entities have no standard column name; accept NE / NER, optionally
-        // namespaced as in CoNLL-U Plus (e.g. MONAPIPE:NER). As for POS, a foundry has
-        // one NE layer (alternatives go into one column, separated by "|"), so several
-        // NE columns would have to be different foundries and are rejected.
-        val ne = names.indices.filter { names[it].uppercase().substringAfterLast(':') in setOf("NE", "NER") }
+        // namespaced as in CoNLL-U Plus (e.g. MONAPIPE:NER), or another span layer
+        // such as SPEECH. As for POS, a foundry has one such span layer (alternatives
+        // go into one column, separated by "|"), so several span columns would have
+        // to be different foundries and are rejected.
+        val ne = names.indices.filter { NamedEntities.spanLayerOfColumn(names[it]) != null }
             .also { neColumns ->
                 if (neColumns.size > 1) throw IllegalArgumentException(
-                    "CoNLL-U Plus format error: '# global.columns' declares more than one named-entity column " +
-                        "(${neColumns.joinToString(", ") { names[it] }}); put each NE annotation into its own file with its own '# foundry'")
+                    "CoNLL-U Plus format error: '# global.columns' declares more than one span annotation column " +
+                        "(${neColumns.joinToString(", ") { names[it] }}); put each span annotation into its own file with its own '# foundry'")
             }.singleOrNull()
+        /** Layer the [ne] column is written to: "ne" for named entities, else e.g. "speech". */
+        val spanLayer = ne?.let { NamedEntities.spanLayerOfColumn(names[it]) } ?: "ne"
 
         fun idOf(fields: List<String>): String = fields.getOrNull(id) ?: ""
 
@@ -5799,7 +5806,7 @@ class KorapXmlTool : Callable<Int> {
 
         if (hasNamedEntities) {
             try {
-                val neEntryPath = docId.replace(Regex("[_.]"), "/") + "/$actualFoundry/ne.xml"
+                val neEntryPath = docId.replace(Regex("[_.]"), "/") + "/$actualFoundry/${conlluColumns.spanLayer}.xml"
                 val neZipEntry = ZipArchiveEntry(neEntryPath)
                 neZipEntry.unixMode = ZIP_ENTRY_UNIX_MODE
                 synchronized(morphoZipOutputStream!!) {
@@ -5808,7 +5815,8 @@ class KorapXmlTool : Callable<Int> {
                         KorapXmlFormatter.formatNamedEntitiesToStream(
                             docId, morphoSpans, dBuilder!!, morphoZipOutputStream!!,
                             tokens = tokens[tempDocId] ?: getTokenSpansFromMorho(morphoSpans),
-                            sentences = sentences[tempDocId]
+                            sentences = sentences[tempDocId],
+                            layer = conlluColumns.spanLayer
                         )
                     } finally {
                         morphoZipOutputStream!!.closeArchiveEntry()
@@ -6117,14 +6125,15 @@ class KorapXmlTool : Callable<Int> {
                 // Generate ne.xml if a named-entity column was present, in the
                 // tagger's foundry next to morpho.xml
                 if (morphoSpans.values.any { it.ne != null && it.ne != "_" }) {
-                    val nePath = "${textIdToPath(doc.textId)}/$morphoFoundry/ne.xml"
+                    val nePath = "${textIdToPath(doc.textId)}/$morphoFoundry/${conlluColumns.spanLayer}.xml"
                     val neZipEntry = ZipArchiveEntry(nePath)
                     neZipEntry.unixMode = ZIP_ENTRY_UNIX_MODE
                     zipOutputStream.putArchiveEntry(neZipEntry)
                     KorapXmlFormatter.formatNamedEntitiesToStream(
                         doc.textId, morphoSpans, dBuilder!!, zipOutputStream,
                         tokens = getTokenSpansFromMorho(morphoSpans),
-                        sentences = sentences[tempDocId]
+                        sentences = sentences[tempDocId],
+                        layer = conlluColumns.spanLayer
                     )
                     zipOutputStream.closeArchiveEntry()
                     LOGGER.fine("Wrote $nePath")
@@ -6805,7 +6814,7 @@ class KorapXmlTool : Callable<Int> {
     }
 
     // Collect named-entity spans (multi-token or legacy per-token) directly for Krill output
-    private fun collectKrillNamedEntityData(docId: String, foundry: String, spans: List<NamedEntitySpan>) {
+    private fun collectKrillNamedEntityData(docId: String, foundry: String, spans: List<NamedEntitySpan>, layer: String = "ne") {
         if (outputTexts.contains(docId)) return
 
         LOGGER.info("Collecting krill ne data (direct) for $docId, foundry=$foundry, spans=${spans.size}")
@@ -6815,6 +6824,13 @@ class KorapXmlTool : Callable<Int> {
         }
 
         synchronized(textData) {
+            // shortcut: one span layer per foundry (e.g. corenlp/ne or qm/speech); key the span maps by
+            // foundry and layer if a foundry ever needs two
+            val known = textData.spanLayerByFoundry.putIfAbsent(foundry, layer)
+            if (known != null && known != layer) {
+                LOGGER.warning("Skipping $layer spans of $foundry in $docId: the foundry already has a $known layer")
+                return
+            }
             textData.namedEntityCollectedByFoundry.add(foundry)
             val fileCount = (textData.namedEntityFileCountByFoundry[foundry] ?: 0) + 1
             textData.namedEntityFileCountByFoundry[foundry] = fileCount

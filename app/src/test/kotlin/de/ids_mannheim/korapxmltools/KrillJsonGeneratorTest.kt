@@ -1781,6 +1781,35 @@ class KrillJsonGeneratorTest {
     }
 
     @Test
+    fun krillIndexesSpeechSpansAsTheirOwnLayer() {
+        val dir = File.createTempFile("krill_speech", "").apply { delete(); mkdirs() }
+        try {
+            val conllup = File(dir, "wud24_speech.conllup")
+            conllup.writeText(
+                "# global.columns = ID FORM QM:SPEECH\n" +
+                "# foundry = qm\n" +
+                "# text_id = WUD24_Z0087.65594\n" +
+                "# start_offsets = 1 1 6\n" +
+                "# end_offsets = 11 5 11\n" +
+                "1\tDein\t*\n" +
+                "2\tKonto\tB-direct\n\n"
+            )
+            val speechZip = File(dir, "wud24_sample.qm.zip")
+            assertEquals(0, debug(arrayOf("-t", "zip", "-o", speechZip.path, conllup.path)))
+            assertEquals(0, debug(arrayOf("-t", "krill", "-q", "-D", dir.path, loadResource("wud24_sample.zip").path, speechZip.path)))
+            val json = krillJsonFor(File(dir, "wud24_sample.krill.tar"), "WUD24-Z0087-65594.json")
+            assertContains(json, "\"<>:qm/speech:direct$")
+            assertContains(json, "\"qm/speech:direct\"")
+            assertFalse(json.contains("qm/ne:"), "Speech spans must not be indexed as named entities")
+            assertFalse(json.contains("qm/speech:*"), "'*' (known to be empty) is no tag")
+            assertContains(json.substringAfter("\"layerInfos\":\"").substringBefore("\""), "qm/speech=tokens")
+            assertContains(json.substringAfter("\"foundries\":\"").substringBefore("\"").split(" "), "qm/speech")
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
     fun krillListsEachFoundryOnceWithAllItsLayers() {
         val dir = File.createTempFile("krill_foundries_once", "").apply { delete(); mkdirs() }
         try {
