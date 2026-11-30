@@ -273,7 +273,7 @@ object KorapXmlFormatter : OutputFormatter {
         val entitySpans = NamedEntities.collapseTokenTagsToSpans(
             tokens = orderedTokens,
             tokenTags = { span -> morpho["${span.from}-${span.to}"]?.ne },
-            sentences = sentences
+            sentences = NamedEntities.sentencesClosing(spanLayer, sentences)
         )
 
         entitySpans.forEachIndexed { idx, entity ->

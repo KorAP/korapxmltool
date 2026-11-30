@@ -283,7 +283,7 @@ object KrillJsonPatcher {
 
         val morphoLayers = KrillJsonGenerator.computeFoundryLayers(foundry, morphoSpans?.values)
         if (neSpans.isNotEmpty()) {
-            morphoLayers.add("$spanLayer=tokens")
+            morphoLayers.add(NamedEntities.layerInfo(spanLayer))
         }
 
         return FoundryContribution(

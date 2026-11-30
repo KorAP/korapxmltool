@@ -1799,10 +1799,10 @@ class KrillJsonGeneratorTest {
             assertEquals(0, debug(arrayOf("-t", "krill", "-q", "-D", dir.path, loadResource("wud24_sample.zip").path, speechZip.path)))
             val json = krillJsonFor(File(dir, "wud24_sample.krill.tar"), "WUD24-Z0087-65594.json")
             assertContains(json, "\"<>:qm/speech:direct$")
-            assertContains(json, "\"qm/speech:direct\"")
+            assertFalse(json.contains("\"qm/speech:direct\""), "Speech is a span only, without token annotations")
             assertFalse(json.contains("qm/ne:"), "Speech spans must not be indexed as named entities")
             assertFalse(json.contains("qm/speech:*"), "'*' (known to be empty) is no tag")
-            assertContains(json.substringAfter("\"layerInfos\":\"").substringBefore("\""), "qm/speech=tokens")
+            assertContains(json.substringAfter("\"layerInfos\":\"").substringBefore("\""), "qm/speech=spans")
             assertContains(json.substringAfter("\"foundries\":\"").substringBefore("\"").split(" "), "qm/speech")
         } finally {
             dir.deleteRecursively()

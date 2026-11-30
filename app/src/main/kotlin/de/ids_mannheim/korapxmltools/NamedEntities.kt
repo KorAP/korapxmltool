@@ -40,8 +40,16 @@ object NamedEntities {
      * Span layers other than named entities that use the same format: read from the CoNLL-U Plus
      * column of the same name, with the namespace CoNLL-U Plus requires (e.g. QM:SPEECH), written to `<foundry>/<layer>.xml` and indexed as
      * `<foundry>/<layer>:<tag>` (e.g. direct speech from conllu-speech as `qm/speech:direct`).
+     * Unlike named entities, these spans may cross sentence boundaries and are indexed as spans only,
+     * without annotations on the tokens they cover: search within them, e.g. `contains(<qm/speech=direct>, [...])`.
      */
     val OTHER_SPAN_LAYERS = setOf("speech")
+
+    /** Sentences that close the spans of [layer]: none for the layers in [OTHER_SPAN_LAYERS]. */
+    fun <T> sentencesClosing(layer: String, sentences: T?): T? = if (layer in OTHER_SPAN_LAYERS) null else sentences
+
+    /** Krill layerInfos entry of a span layer ("ne=tokens", "speech=spans"). */
+    fun layerInfo(layer: String): String = if (layer in OTHER_SPAN_LAYERS) "$layer=spans" else "$layer=tokens"
 
     /** Span layer of a CoNLL-U Plus column ("NER", "MONAPIPE:NE" -> "ne"; "QM:SPEECH" -> "speech"), or null. */
     fun spanLayerOfColumn(name: String): String? =

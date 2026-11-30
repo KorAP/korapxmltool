@@ -422,8 +422,10 @@ by its quotation marks (`B-direct`/`I-direct`):
 ./build/bin/korapxmltool -t zip -F qm -A "conllu-speech" ./app/src/test/resources/wud24_sample.zip
 ```
 
-In KorAP, `<qm/speech=direct>` then matches a speech (one span per sentence, as spans end at sentence boundaries)
-and `[qm/speech=direct]` every token inside one. As with NE, a foundry has one such span layer.
+In KorAP, `<qm/speech=direct>` then matches a speech, and `contains(<qm/speech=direct>, [...])` searches within
+speech (with `focus(contains(<qm/speech=direct>, {[...]}))`, the inner tokens are the matches). Unlike named
+entities, such spans may cross sentence boundaries (`I-` at the start of a sentence continues the span), and the
+tokens they cover get no annotation of their own. As with NE, a foundry has one such span layer.
 
 ### Parse using the integrated Maltparser directly to a new KorAP-XML ZIP file
 

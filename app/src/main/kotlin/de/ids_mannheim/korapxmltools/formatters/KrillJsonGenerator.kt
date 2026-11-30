@@ -268,7 +268,8 @@ object KrillJsonGenerator {
     /**
      * Resolve one foundry's raw [NamedEntitySpan]s against [tokens] into:
      * 1. Krill [StructureSpan]s (`<>:<prefix>/ne:<tag>$<b>64<i>from<i>to<i>tokenTo<b>depth`)
-     * 2. Bare per-token annotations (`<prefix>/ne:<tag>`) projected onto every covered token.
+     * 2. Bare per-token annotations (`<prefix>/ne:<tag>`) projected onto every covered token
+     *    (not for the span-only layers in [NamedEntities.OTHER_SPAN_LAYERS]).
      *
      * Shared between [generateTo] and [KrillJsonPatcher] so fresh exports and tar merges
      * emit identical stream entries.
@@ -284,7 +285,8 @@ object KrillJsonGenerator {
         if (prefix == null || rawSpans.isNullOrEmpty() || tokens.isEmpty()) {
             return emptyList<StructureSpan>() to emptyMap()
         }
-        val resolved = NamedEntities.resolveForKrill(rawSpans, tokens, sentences, sortAlternatives)
+        val resolved = NamedEntities.resolveForKrill(rawSpans, tokens, NamedEntities.sentencesClosing(layer, sentences), sortAlternatives)
+        val onTokens = layer !in NamedEntities.OTHER_SPAN_LAYERS
         if (resolved.isEmpty()) return emptyList<StructureSpan>() to emptyMap()
 
         val spans = ArrayList<StructureSpan>(resolved.size)
@@ -301,6 +303,7 @@ object KrillJsonGenerator {
                     depth = ne.depth
                 )
             )
+            if (!onTokens) continue
             val term = "$prefix/$layer:$escaped"
             for (tokIdx in ne.tokenFrom until ne.tokenTo) {
                 val list = tokenTags.getOrPut(tokIdx) { mutableListOf() }
@@ -716,7 +719,7 @@ object KrillJsonGenerator {
                 val layers = foundryLayers.getOrPut(shortFoundry) { mutableSetOf() }
                 layers.addAll(computeFoundryLayers(foundry, textData.morphoByFoundry[foundry]?.values))
                 if (resolvedNeByFoundry[foundry]?.first?.isNotEmpty() == true) {
-                    layers.add("${textData.spanLayerByFoundry[foundry] ?: "ne"}=tokens")
+                    layers.add(NamedEntities.layerInfo(textData.spanLayerByFoundry[foundry] ?: "ne"))
                 }
             }
         }

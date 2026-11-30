@@ -462,16 +462,19 @@ class ConlluConversionTest {
                 "# global.columns = ID FORM LEMMA UPOS XPOS FEATS HEAD DEPREL DEPS MISC QM:SPEECH\n" +
                 "# foundry = qm\n" +
                 "# text_id = TG26-part1_Alberti-Konrad.00001\n" +
-                "# start_offsets = 0 0 7 15\n" +
-                "# end_offsets = 16 6 14 16\n" +
+                "# start_offsets = 0 0 7\n" +
+                "# end_offsets = 14 6 14\n" +
                 "1\tKonrad\t_\t_\t_\t_\t_\t_\t_\t_\tB-direct\n" +
-                "2\tAlberti\t_\t_\t_\t_\t_\t_\t_\t_\tI-direct\n" +
-                "3\t-\t_\t_\t_\t_\t_\t_\t_\t_\t*\n\n")
+                "2\tAlberti\t_\t_\t_\t_\t_\t_\t_\t_\tI-direct\n\n" +
+                "# start_offsets = 15 15 17\n" +
+                "# end_offsets = 20 16 20\n" +
+                "1\t-\t_\t_\t_\t_\t_\t_\t_\t_\tI-direct\n" +
+                "2\tsagt\t_\t_\t_\t_\t_\t_\t_\t_\t*\n\n")
             assertEquals(0, exitCode)
             val basePath = "TG26-part1/Alberti-Konrad/00001/qm"
             val speechXml = extractFileFromZip(outputZip, "$basePath/speech.xml")
-            assertTrue(Regex("""from="0"[^>]*to="14"[^>]*>\s*<fs[^>]*type="speech"[^>]*>\s*<f name="speech">\s*<fs>\s*<f name="ent">direct</f>""")
-                .containsMatchIn(speechXml), "B-direct + I-direct should collapse into one speech span 0-14:\n$speechXml")
+            assertTrue(Regex("""from="0"[^>]*to="16"[^>]*>\s*<fs[^>]*type="speech"[^>]*>\s*<f name="speech">\s*<fs>\s*<f name="ent">direct</f>""")
+                .containsMatchIn(speechXml), "B-direct + I-direct should collapse into one speech span 0-16 across the sentence boundary:\n$speechXml")
             val entries = java.util.zip.ZipFile(outputZip).use { zip -> zip.entries().toList().map { it.name } }
             assertFalse(entries.any { it.endsWith("/ne.xml") }, "A speech column must not be written as ne.xml: $entries")
             assertEquals(1, Regex("<span ").findAll(speechXml).count(), "'*' (known to be empty) marks no speech:\n$speechXml")
