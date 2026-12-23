@@ -1,5 +1,12 @@
 # Changelog
 
+## [Unreleased]
+
+### Fixed
+
+- Krill output: texts without a `textType` of their own got `textTypeArt` with an appended "en" ("Berichten", "Enzyklopädie-Artikelen") instead of inheriting the `textType` of the document or corpus header. Virtual corpora that use the wrong values have to be adapted when the corpora are indexed again (#81).
+- Krill output: line breaks and indentation inside header values such as `textColumn` are replaced by a single space (#81).
+
 ## [v4.5.0] - 2026-12-03
 
 ### Added

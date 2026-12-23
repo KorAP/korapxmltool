@@ -719,6 +719,34 @@ class KrillJsonGeneratorTest {
     }
 
     @Test
+    fun krillInheritsTextTypeAndNormalizesWhitespace() {
+        val tool = KorapXmlTool()
+        collectCorpusMetadata(
+            tool, "TEST",
+            headerElement("<idsHeader><textDesc><textType>Zeitung: Tageszeitung</textType></textDesc></idsHeader>")
+        )
+        val text = collectKrillMetadata(
+            tool, "TEST_DOC.00001",
+            headerElement(
+                """
+                <idsHeader>
+                  <textDesc>
+                    <textTypeArt>Bericht</textTypeArt>
+                    <column>Aus aller
+                            Welt</column>
+                  </textDesc>
+                </idsHeader>
+                """
+            )
+        )
+        assertEquals("Aus aller Welt", text["textColumn"])
+
+        val resolved = KrillJsonGenerator.resolveHeaderMetadata("TEST_DOC.00001", text, tool.corpusMetadata, tool.docMetadata)
+        assertEquals("Zeitung: Tageszeitung", resolved["textType"])
+        assertEquals("Bericht", resolved["textTypeArt"])
+    }
+
+    @Test
     fun krillStandardTeiP5MetadataFallbacks() {
         val tool = KorapXmlTool()
 

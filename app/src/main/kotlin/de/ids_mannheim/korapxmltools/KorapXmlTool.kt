@@ -2808,7 +2808,7 @@ class KorapXmlTool : Callable<Int> {
         childElements(tagName).firstOrNull(predicate)
 
     private fun Element?.firstText(tagName: String, predicate: (Element) -> Boolean = { true }): String? =
-        firstElement(tagName, predicate)?.textContent?.trim()?.takeIf { it.isNotEmpty() }
+        firstElement(tagName, predicate)?.textContent?.replace(Regex("\\s+"), " ")?.trim()?.takeIf { it.isNotEmpty() }
 
     private fun Element?.collectTexts(tagName: String, predicate: (Element) -> Boolean = { true }): List<String> =
         childElements(tagName)
@@ -6606,13 +6606,6 @@ class KorapXmlTool : Callable<Int> {
 
         if (!metadata.containsKey("language")) {
             metadata["language"] = "de"
-        }
-
-        if (!metadata.containsKey("textType")) {
-            val textTypeArt = metadata["textTypeArt"] as? String
-            if (textTypeArt != null) {
-                metadata["textType"] = textTypeArt + "en"
-            }
         }
 
         normalizeKrillDateMetadata(metadata)
