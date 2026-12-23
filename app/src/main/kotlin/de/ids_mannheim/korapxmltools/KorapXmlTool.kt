@@ -87,7 +87,7 @@ private val CONLLU_FILE_NAME = Regex(".*\\.conllup?$")
 @Command(
     name = "korapxmltool",
     mixinStandardHelpOptions = true,
-    version = ["korapxmltool v4.5.0"],
+    version = ["korapxmltool v4.5.1"],
     usageHelpAutoWidth = false,
     usageHelpWidth = 200,
     description = ["Converts between KorAP-XML ZIP format and formats like CoNLL-U, Krill, word2vec, NOW\n"+

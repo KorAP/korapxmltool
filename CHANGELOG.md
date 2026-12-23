@@ -1,6 +1,10 @@
 # Changelog
 
-## [Unreleased]
+## [v4.5.1] - 2026-12-23
+
+### Changed
+
+- Updated Apache OpenNLP to 3.0.0, Guava to 33.8.0-jre and the Gradle wrapper to 9.9.3.
 
 ### Fixed
 
