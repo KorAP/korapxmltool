@@ -7,6 +7,7 @@ import java.io.File
 import java.io.PrintStream
 import java.net.URL
 import java.util.zip.GZIPInputStream
+import javax.json.Json
 import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
@@ -98,7 +99,8 @@ class CustomTokenizationTest {
                 assertContains(json, "\"cmc/p:")
                 assertContains(json, "\"cmc/l:")
                 // Tokens come from cmc/morpho.xml (no base/tokens.xml in the corpus)
-                assertContains(json, "\"value\":\"cmc#morpho\"")
+                val document = Json.createReader(json.reader()).use { it.readObject() }
+                assertEquals("cmc#morpho", document.getJsonObject("data").getString("tokenSource", null))
             }
 
             // Surface forms must be filled from data.xml
@@ -154,13 +156,11 @@ class CustomTokenizationTest {
             assertTrue(tar.exists(), "Expected dck_sample.krill.tar")
 
             val jsons = readKrillJsons(tar)
-            val json1 = jsons.getValue("DCK-CPR-00001.json")
-            val json4 = jsons.getValue("DCK-CPR-00004.json")
-
+            assertEquals(2, jsons.size)
             jsons.forEach { (name, json) ->
-                // The tokens must STILL come from the base ZIP's cmc foundry, not corenlp
-                assertContains(json, "\"value\":\"cmc#morpho\"", message = "Failed for $name")
-                assertFalse(json.contains("\"value\":\"corenlp#morpho\""), "tokenSource should not be stolen by corenlp standoff zip in $name")
+                // The tokens must still come from the base ZIP's cmc foundry, not corenlp.
+                val document = Json.createReader(json.reader()).use { it.readObject() }
+                assertEquals("cmc#morpho", document.getJsonObject("data").getString("tokenSource", null), name)
             }
         } finally {
             outputDir.deleteRecursively()

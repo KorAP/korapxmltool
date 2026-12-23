@@ -540,7 +540,7 @@ object KrillJsonGenerator {
             "ISBN", "URN", "pubPlace", "pubPlaceKey",
             "textType", "textTypeArt", "textTypeRef", "textDomain", "textColumn",
             "author", "title", "subTitle", "corpusAuthor", "corpusTitle", "corpusSubTitle", "docTitle", "docAuthor",
-            "textExternalLink", "tokenSource"
+            "textExternalLink"
         )
 
         fieldOrder.forEach { key ->
@@ -616,10 +616,6 @@ object KrillJsonGenerator {
                     val encodedUrl = url.replace(":", "%3A").replace("/", "%2F")
                     "type:attachement" to jsonString("data:application/x.korap-link;title=$title,$encodedUrl")
                 }
-                "tokenSource" -> {
-                    // tokenSource is a string foundry reference like "base#tokens"
-                    "type:string" to jsonString(value.toString())
-                }
                 else -> {
                     // corpusEditor, distributor, editor, reference - all ATTACHMENT
                     "type:attachement" to jsonString("data:,${value.toString()}")
@@ -641,7 +637,7 @@ object KrillJsonGenerator {
             mutableSetOf("corpusSigle", "docSigle", "textSigle") else mutableSetOf())
         emittedKeys.addAll(resolvedHeaderMetadata.keys)
         textData.standoffFields.forEach { field ->
-            if (!emittedKeys.add(field.key)) return@forEach
+            if (field.key == "tokenSource" || !emittedKeys.add(field.key)) return@forEach
             val fieldValue = when (val v = field.value) {
                 is List<*> -> jsonArray(v.map { jsonString(it.toString()) })
                 else -> jsonString(v.toString())
@@ -754,6 +750,11 @@ object KrillJsonGenerator {
         }
         val foundries = foundriesSummary(derekoEntries, externalSentenceFoundries, externalConstitFoundries, annotationLayers)
         sb.append("\"foundries\":${jsonString(foundries.joinToString(" "))},")
+
+        // Krill stores the token source with the stream, outside the searchable fields.
+        textData.headerMetadata["tokenSource"]?.toString()?.takeIf { it.isNotBlank() }?.let { source ->
+            sb.append("\"tokenSource\":${jsonString(source)},")
+        }
 
         // name - field name for the data (always "tokens")
         sb.append("\"name\":\"tokens\",")

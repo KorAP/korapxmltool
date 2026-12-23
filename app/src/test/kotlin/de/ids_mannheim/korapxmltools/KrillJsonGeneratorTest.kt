@@ -12,6 +12,8 @@ import java.io.File
 import java.io.PrintStream
 import java.net.URL
 import java.util.zip.GZIPInputStream
+import javax.json.Json
+import javax.json.JsonObject
 import javax.xml.parsers.DocumentBuilderFactory
 import kotlin.test.Test
 import kotlin.test.assertContains
@@ -1200,6 +1202,14 @@ class KrillJsonGeneratorTest {
     }
 
     @Test
+    fun tokenSourceCannotBeSuppliedByStandoffMetadata() {
+        val text = KrillJsonGenerator.KrillTextData("TEST_DOC.001")
+        text.standoffFields.add(KrillJsonGenerator.StandoffField("tokenSource", "type:string", "other#morpho"))
+        val json = KrillJsonGenerator.generate(text, emptyMap(), emptyMap(), false)
+        assertFalse(json.contains("tokenSource"))
+    }
+
+    @Test
     fun testKrillMetadataInheritance() {
         // Test for GitHub issue #22: Ensure all metadata fields are correctly extracted and inherited
         val ndySample = loadResource("ndy_sample.zip").path
@@ -1224,7 +1234,6 @@ class KrillJsonGeneratorTest {
             "distributor" to "Institut für Deutsche Sprache",
             "pubPlace" to "San Bruno, California",
             "textExternalLink" to "youtube.googleapis.com",  // Partial match for URL
-            "tokenSource" to "base#tokens"
         )
 
         // Test on one of the documents (NDY/115/005255)
@@ -1254,14 +1263,11 @@ class KrillJsonGeneratorTest {
             "pubPlace should be inherited from corpus level"
         )
 
-        // Verify tokenSource is dynamically extracted from tokens.xml path
-        val tokenSourceMatch = Regex(""""key"\s*:\s*"tokenSource".*?"value"\s*:\s*"([^"]+)"""").find(testJson)
-        assertNotNull(tokenSourceMatch, "Should find tokenSource field")
-        assertEquals(
-            "base#tokens",
-            tokenSourceMatch.groupValues[1],
-            "tokenSource should be extracted from foundry path"
-        )
+        // #78: tokenSource is stored with the token stream, never indexed as a field.
+        val document = Json.createReader(testJson.reader()).use { it.readObject() }
+        assertEquals("base#tokens", document.getJsonObject("data").getString("tokenSource", null))
+        assertFalse(document.getJsonArray("fields").getValuesAs(JsonObject::class.java)
+            .any { it.getString("key") == "tokenSource" })
     }
 
     /**
