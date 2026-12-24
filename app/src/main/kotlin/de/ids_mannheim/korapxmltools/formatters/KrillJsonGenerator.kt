@@ -67,7 +67,7 @@ object KrillJsonGenerator {
      *
      * @param key   the Krill field name (koral:field "key")
      * @param type  the Krill field type, e.g. "type:keywords" or "type:attachement"
-     * @param value either a List<String> (keywords) or a String (everything else)
+     * @param value either a List<String> (keywords), a Number (integer) or a String (everything else)
      */
     data class StandoffField(
         val key: String,
@@ -640,6 +640,7 @@ object KrillJsonGenerator {
             if (field.key == "tokenSource" || !emittedKeys.add(field.key)) return@forEach
             val fieldValue = when (val v = field.value) {
                 is List<*> -> jsonArray(v.map { jsonString(it.toString()) })
+                is Number -> v.toString()
                 else -> jsonString(v.toString())
             }
             fields.add(FieldEntry(field.key, jsonObject(listOf(

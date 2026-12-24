@@ -204,6 +204,32 @@ class KrillTarMergeTest {
     }
 
     @Test
+    fun standoffPlacesBecomeRegionAndCoordinateFields() {
+        val places = resource("rei_sample.places.meta.xml")
+        val exported = generateTar("places_export", "rei_sample.krill.tar", resource("rei_sample.zip"), places)
+        val withoutPlaces = generateTar("places_base", "rei_sample.krill.tar", resource("rei_sample.zip"))
+        val (merged, _) = mergeTar("places_merge", withoutPlaces, places)
+
+        for (texts in listOf(readTarJson(exported), readTarJson(merged))) {
+            val berlin = texts.getValue("REI-RBR-00473.json.gz")
+            fun field(key: String, value: String, type: String) =
+                """{"key":"$key","@type":"koral:field","value":$value,"type":"type:$type"}"""
+            assertContains(berlin, field("pubPlaceRegion", "\"D-Nordost\"", "string"))
+            assertContains(berlin, field("pubPlaceSubregion", "\"D-Nordost (Berlin)\"", "string"))
+            assertContains(berlin, field("pubPlaceLat", "52520", "integer"))
+            assertContains(berlin, field("pubPlaceLon", "13405", "integer"))
+
+            // Without regions there are only coordinates, and they are rounded
+            val bonn = texts.getValue("REI-RBR-01123.json.gz")
+            assertContains(bonn, field("pubPlaceLat", "50736", "integer"))
+            assertFalse(bonn.contains("pubPlaceRegion"))
+
+            // A reference to an undeclared place is skipped
+            assertFalse(texts.getValue("REI-RBR-01561.json.gz").contains("pubPlaceLat"))
+        }
+    }
+
+    @Test
     fun mergeWarnsAndIgnoresTextsNotInTar() {
         val wud24Tar = File(resource("wud24_sample.krill.tar"))
         val (merged, log) = mergeTar("ignore_missing", wud24Tar, resource("rei_sample.tree_tagger.zip"))

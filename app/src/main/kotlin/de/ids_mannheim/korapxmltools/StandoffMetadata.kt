@@ -5,6 +5,7 @@ import org.w3c.dom.Element
 import java.io.File
 import java.util.logging.Logger
 import javax.xml.parsers.DocumentBuilderFactory
+import kotlin.math.roundToInt
 
 /**
  * Reads stand-off metadata XML files (one file per corpus, in the `<standOff>`
@@ -25,6 +26,21 @@ import javax.xml.parsers.DocumentBuilderFactory
  *         </textRef>
  *       </metadataLayer>
  *     </standOff>
+ *
+ * Layers of type `places` declare their places in a TEI `<listPlace>` instead of a
+ * taxonomy and refer to them with `<placeRef>`, see [placeFields]:
+ *
+ *     <metadataLayer xml:id="pubPlace" type="places">
+ *       <listPlace>
+ *         <place xml:id="freiburg">
+ *           <placeName>Freiburg im Breisgau</placeName>
+ *           <region type="region">D-Südwest</region>
+ *           <region type="subregion">D-Südwest (Baden)</region>
+ *           <location><geo>47.996 7.849</geo></location>
+ *         </place>
+ *       </listPlace>
+ *       <textRef target="BDZ03_JAN.00001"><placeRef target="#freiburg"/></textRef>
+ *     </metadataLayer>
  *
  * Selection policy for classification layers: keep the highest-ranked categories
  * whose `cert` is at least [classificationMinCert], capped at [classificationTopN],
@@ -87,18 +103,28 @@ object StandoffMetadata {
                 return@forEach
             }
             val type = layer.getAttribute("type").ifBlank { "classification" }
+            val places = if (type == "places") declaredPlaces(key, layer) else emptyMap()
             layer.childElements("textRef").forEach { textRef ->
                 val docId = textRef.getAttribute("target").removePrefix("#")
                 if (docId.isBlank()) return@forEach
-                val field = when (type) {
-                    "classification" -> classificationField(key, textRef, classificationTopN, classificationMinCert)
-                    "links" -> linkField(key, textRef)
+                val fields = when (type) {
+                    "classification" -> listOfNotNull(
+                        classificationField(key, textRef, classificationTopN, classificationMinCert)
+                    )
+                    "links" -> listOfNotNull(linkField(key, textRef))
+                    "places" -> {
+                        val id = textRef.childElements("placeRef").firstOrNull()?.getAttribute("target")?.removePrefix("#")
+                        places[id] ?: emptyList<StandoffField>().also {
+                            LOGGER.warning("No place '$id' declared for $docId in $path; skipping")
+                        }
+                    }
                     else -> {
                         LOGGER.warning("Unknown stand-off metadata layer type '$type' in $path; skipping")
-                        null
+                        emptyList()
                     }
-                } ?: return@forEach
-                target.getOrPut(docId) { mutableListOf() }.add(field)
+                }
+                if (fields.isEmpty()) return@forEach
+                target.getOrPut(docId) { mutableListOf() }.addAll(fields)
                 entries++
             }
         }
@@ -135,6 +161,33 @@ object StandoffMetadata {
         val title = ref.textContent?.trim()?.ifBlank { null } ?: "Link"
         val encodedUrl = url.replace(":", "%3A").replace("/", "%2F")
         return StandoffField(key, "type:attachement", "data:application/x.korap-link;title=$title,$encodedUrl")
+    }
+
+    /** The Krill fields of all places declared in a `places` layer, keyed by the xml:id of the place. */
+    private fun declaredPlaces(key: String, layer: Element): Map<String?, List<StandoffField>> =
+        layer.childElements("listPlace").flatMap { it.childElements("place") }
+            .associate { it.idOrKey() to placeFields(key, it) }
+
+    /**
+     * Fields of a `<place>`, named after the layer: each `<region type="x">` becomes the
+     * string field `<layer>X`, `<geo>` (latitude and longitude in decimal degrees) the
+     * integer fields `<layer>Lat` and `<layer>Lon` in thousandths of a degree, because
+     * Krill has range queries for integers, but not for decimals.
+     */
+    private fun placeFields(key: String, place: Element): List<StandoffField> {
+        val fields = place.childElements("region").mapNotNull { region ->
+            val name = region.getAttribute("type").replaceFirstChar { it.uppercase() }
+            val value = squish(region.textContent)
+            if (name.isEmpty() || value.isEmpty()) null else StandoffField(key + name, "type:string", value)
+        }
+        val geo = place.childElements("location").firstOrNull()?.childElements("geo")?.firstOrNull()?.textContent
+            ?: return fields
+        val (lat, lon) = geo.trim().split(Regex("[\\s,]+")).map { it.toDoubleOrNull() }
+            .takeIf { it.size == 2 && it[0] != null && it[1] != null }
+            ?: return fields.also { LOGGER.warning("Invalid coordinates '$geo' of place ${place.idOrKey()}; skipping") }
+        return fields + listOf("Lat" to lat!!, "Lon" to lon!!).map { (name, degrees) ->
+            StandoffField(key + name, "type:integer", (degrees * 1000).roundToInt())
+        }
     }
 
     private fun Element.idOrKey(): String? {

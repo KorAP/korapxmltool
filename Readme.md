@@ -229,7 +229,12 @@ element `<standOff>`), so no extra option is needed:
 
 Each `<metadataLayer>` becomes a Krill metadata field named after the layer's
 `xml:id`: `type="classification"` layers become `type:keywords` fields, `type="links"`
-layers become `type:attachement` fields. By default every category present in the file
+layers become `type:attachement` fields. `type="places"` layers declare places in a TEI
+`<listPlace>` and assign them to texts with `<placeRef>`: each `<region type="x">` of the
+place becomes a `type:string` field `<layer>X`, its `<geo>` the `type:integer` fields
+`<layer>Lat` and `<layer>Lon` in thousandths of a degree (for range queries such as
+`pubPlaceLat > 47000 & pubPlaceLat < 48000`), see
+[rei_sample.places.meta.xml](app/src/test/resources/rei_sample.places.meta.xml). By default every category present in the file
 is indexed, leaving the selection (e.g. top-k / threshold) to the tool that produced it.
 
 A classification file is, for example, produced by piping the NOW output through a

@@ -1,5 +1,11 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+
+- Stand-off metadata layers of type `places`: places declared in a TEI `<listPlace>` and assigned to texts with `<placeRef>` become Krill metadata fields for regions (`type:string`) and coordinates (`type:integer`, thousandths of a degree), in the Krill export and when updating Krill tars. This allows for virtual corpora by region or by coordinates without changing the source files.
+
 ## [v4.5.1] - 2026-12-23
 
 ### Changed

@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Stand-off places for rei_sample.zip: like a classification layer, but with TEI's listPlace/place/placeRef
+     in place of taxonomy/category/catRef. -->
+<standOff xmlns="http://www.tei-c.org/ns/1.0" version="1.0">
+  <metadataLayer xml:id="pubPlace" type="places" join="docid">
+    <source tool="manual" date="2026-12-24"/>
+    <listPlace>
+      <place xml:id="berlin">
+        <placeName>Berlin</placeName>
+        <region type="region">D-Nordost</region>
+        <region type="subregion">D-Nordost (Berlin)</region>
+        <location><geo>52.520 13.405</geo></location>
+      </place>
+      <place xml:id="bonn">
+        <placeName>Bonn</placeName>
+        <location><geo>50.7355 7.1</geo></location>
+      </place>
+    </listPlace>
+    <textRef target="REI_RBR.00473"><placeRef target="#berlin"/></textRef>
+    <textRef target="REI_RBR.01123"><placeRef target="#bonn"/></textRef>
+    <textRef target="REI_RBR.01561"><placeRef target="#missing"/></textRef>
+  </metadataLayer>
+</standOff>
