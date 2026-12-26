@@ -9,7 +9,7 @@
 
 ### Fixed
 
-- The exit code is now 1 instead of 0 if texts, annotation layers or headers are missing from the output because of an error, e.g. broken XML or an unreadable annotation ZIP. The number of errors and the first few of them are printed to stderr and to the log file. This applies to Krill export and tar merge mode as well as to the other output formats for KorAP-XML ZIP input. Texts without tokens, zero-byte annotation files of such texts and texts without an entry in an annotation ZIP are still no errors (#82).
+- The exit code is now 1 instead of 0 if texts, annotation layers or headers are missing from the output because of an error, e.g. broken XML or an unreadable annotation ZIP. The number of errors and the first few of them are printed to stderr and to the log file. This applies to Krill export and tar merge mode as well as to the other output formats for KorAP-XML ZIP input. Texts without tokens, annotation files of such texts that are empty or only have an XML declaration and texts without an entry in an annotation ZIP are still no errors (#82).
 - When Java runs out of memory, the run now stops immediately with exit code 1 and a hint to `KORAPXMLTOOL_XMX`, instead of going on without the affected texts and layers (#82).
 - Krill export: unsynchronized access to the lists of processed texts could cause errors in the incremental writer with large corpora (`LinkedHashMap$Entry cannot be cast to class java.util.HashMap$TreeNode`).
 

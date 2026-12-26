@@ -4185,17 +4185,18 @@ class KorapXmlTool : Callable<Int> {
     }
 
     /**
-     * Zero-byte annotation files are what some annotation tools leave for texts without tokens
-     * (thousands in Wikipedia corpora), so they are no error. Zero-byte files in a base ZIP are.
+     * Annotation files with zero bytes or only an XML declaration are what some annotation tools leave for texts
+     * without tokens (thousands in Wikipedia corpora), so they are no error. Such files in a base ZIP are.
      */
     private fun isEmptyAnnotationEntry(zipPath: String, zipEntry: ReadableZipEntry): Boolean =
-        zipEntry.size == 0L && getFoundryFromZipFileName(zipPath) != "base" &&
-            !zipEntry.name.matches(Regex(".*(data\\.xml|/(base|struct)/[^/]+)$")) // base ZIP with a dot in its name
+        zipEntry.size in 0L..100L && getFoundryFromZipFileName(zipPath) != "base" &&
+            !zipEntry.name.matches(Regex(".*(data\\.xml|/(base|struct)/[^/]+)$")) && // base ZIP with a dot in its name
+            zipEntry.openInputStream().use { it.readBytes() }.decodeToString().trim().matches(Regex("(<\\?xml [^>]*\\?>)?"))
 
-    // Text id -> its zero-byte annotation files, until it is known whether the text has tokens
+    // Text id -> its empty annotation files, until it is known whether the text has tokens
     private val emptyAnnotationFiles = ConcurrentHashMap<String, String>()
 
-    /** To be called for texts with tokens: their annotations must not be empty. */
+    /** To be called for texts with tokens: their annotation files must not be empty. */
     private fun noteEmptyAnnotationFile(textId: String) {
         emptyAnnotationFiles.remove(textId)?.let { noteLoss(it, IllegalStateException("empty file, but the text has tokens")) }
     }

@@ -58,10 +58,12 @@ class ExitCodeTest {
         return copy.path
     }
 
-    private fun zipOf(name: String, vararg entries: String): String {
+    private val xmlDeclaration = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+
+    private fun zipOf(name: String, content: String, entries: List<String>): String {
         val zip = File(dir, name)
         ZipOutputStream(zip.outputStream()).use { out ->
-            entries.forEach { out.putNextEntry(ZipEntry(it)); out.closeEntry() }
+            entries.forEach { out.putNextEntry(ZipEntry(it)); out.write(content.toByteArray()); out.closeEntry() }
         }
         return zip.path
     }
@@ -163,6 +165,8 @@ class ExitCodeTest {
             assertEquals(1, krill(base, spacy, threads = threads), "krill, -j $threads")
             assertEquals(1, debug(arrayOf("-q", "-j", "$threads", "-t", "conllu", spacy)), "conllu, -j $threads")
         }
+        val onlyDeclaration = changedCopy("wud24_sample.spacy.zip", firstOnly("morpho.xml") { xmlDeclaration.toByteArray() })
+        assertEquals(1, krill(base, onlyDeclaration), "only an XML declaration")
         val tar = loadResource("wud24_sample.krill.tar").path
         assertEquals(1, debug(arrayOf("-q", "-t", "krill", "-o", File(dir, "merged.tar").path, tar, spacy)))
         // Texts excluded by --sigle-pattern do not matter
@@ -211,11 +215,13 @@ class ExitCodeTest {
 
     @Test
     fun emptyTextsAndEmptyAnnotationFilesAreNoErrors() {
-        // M21/FEB/04748 has no tokens; annotation tools leave zero-byte files for such texts
-        val annotations = zipOf("m21_empty_sample.corenlp.zip", *listOf("constituency", "morpho", "dependency", "sentences", "tokens")
-            .map { "M21/FEB/04748/corenlp/$it.xml" }.toTypedArray())
-        for (threads in listOf(1, 4)) {
-            assertEquals(0, krill(loadResource("m21_empty_sample.zip").path, annotations, threads = threads))
+        // M21/FEB/04748 has no tokens; annotation tools leave files without content for such texts
+        for (content in listOf("", xmlDeclaration)) {
+            val annotations = zipOf("m21_empty_sample.corenlp.zip", content,
+                listOf("constituency", "morpho", "dependency", "sentences", "tokens").map { "M21/FEB/04748/corenlp/$it.xml" })
+            for (threads in listOf(1, 4)) {
+                assertEquals(0, krill(loadResource("m21_empty_sample.zip").path, annotations, threads = threads), "'$content', -j $threads")
+            }
         }
         val log = File(dir, "m21_empty_sample.krill.log").readText()
         assertContains(log, "no tokens (empty text")
