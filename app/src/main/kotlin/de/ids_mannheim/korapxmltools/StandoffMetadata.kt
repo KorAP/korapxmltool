@@ -168,27 +168,30 @@ object StandoffMetadata {
         layer.childElements("listPlace").flatMap { it.childElements("place") }
             .associate { it.idOrKey() to placeFields(key, it) }
 
+    private fun placeFields(key: String, place: Element): List<StandoffField> {
+        val regions = place.childElements("region").map { it.getAttribute("type") to it.textContent }
+        val geo = place.childElements("location").firstOrNull()?.childElements("geo")?.firstOrNull()?.textContent
+            ?: return placeFields(key, regions, null, null)
+        val (lat, lon) = geo.trim().split(Regex("[\\s,]+")).map { it.toDoubleOrNull() }
+            .takeIf { it.size == 2 && it[0] != null && it[1] != null }
+            ?: listOf(null, null).also { LOGGER.warning("Invalid coordinates '$geo' of place ${place.idOrKey()}; skipping") }
+        return placeFields(key, regions, lat, lon)
+    }
+
     /**
-     * Fields of a `<place>`, named after the layer: each `<region type="x">` becomes the
-     * string field `<layer>X`, `<geo>` (latitude and longitude in decimal degrees) the
+     * Fields of a place, named after the layer: each of the [regions] (kind to name, `<region type="x">`)
+     * becomes the string field `<layer>X`, latitude and longitude in decimal degrees (`<geo>`) the
      * integer fields `<layer>Lat` and `<layer>Lon` in thousandths of a degree, because
      * Krill has range queries for integers, but not for decimals.
      */
-    private fun placeFields(key: String, place: Element): List<StandoffField> {
-        val fields = place.childElements("region").mapNotNull { region ->
-            val name = region.getAttribute("type").replaceFirstChar { it.uppercase() }
-            val value = squish(region.textContent)
+    internal fun placeFields(key: String, regions: List<Pair<String, String>>, lat: Double?, lon: Double?): List<StandoffField> =
+        regions.mapNotNull { (kind, region) ->
+            val name = kind.replaceFirstChar { it.uppercase() }
+            val value = squish(region)
             if (name.isEmpty() || value.isEmpty()) null else StandoffField(key + name, "type:string", value)
+        } + listOf("Lat" to lat, "Lon" to lon).mapNotNull { (name, degrees) ->
+            degrees?.let { StandoffField(key + name, "type:integer", (it * 1000).roundToInt()) }
         }
-        val geo = place.childElements("location").firstOrNull()?.childElements("geo")?.firstOrNull()?.textContent
-            ?: return fields
-        val (lat, lon) = geo.trim().split(Regex("[\\s,]+")).map { it.toDoubleOrNull() }
-            .takeIf { it.size == 2 && it[0] != null && it[1] != null }
-            ?: return fields.also { LOGGER.warning("Invalid coordinates '$geo' of place ${place.idOrKey()}; skipping") }
-        return fields + listOf("Lat" to lat!!, "Lon" to lon!!).map { (name, degrees) ->
-            StandoffField(key + name, "type:integer", (degrees * 1000).roundToInt())
-        }
-    }
 
     private fun Element.idOrKey(): String? {
         val id = getAttributeNS("http://www.w3.org/XML/1998/namespace", "id")

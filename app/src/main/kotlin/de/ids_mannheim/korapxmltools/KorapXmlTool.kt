@@ -254,6 +254,14 @@ class KorapXmlTool : Callable<Int> {
     )
     var logDir: File? = null
 
+    @Option(
+        names = ["--places"],
+        paramLabel = "DIR",
+        description = ["Krill export: look up the publication places of the texts (<pubPlace>) in DIR/places.tsv and",
+            "DIR/regions.tsv (optional) and add their coordinates and regions as metadata, see Readme."]
+    )
+    var placesDir: File? = null
+
     @Option(names = ["--comments", "-C"], description = ["Not yet implemented: comments"])
     var comments: Boolean = false
 
@@ -790,6 +798,7 @@ class KorapXmlTool : Callable<Int> {
         sb.appendLine("  Output format:  $outputFormat")
         if (outputFile != null)       sb.appendLine("  Output file:    $outputFile")
         if (outputDir != ".")         sb.appendLine("  Output dir:     $outputDir")
+        if (placesDir != null)        sb.appendLine("  Places:         $placesDir")
         sb.appendLine("  Threads:        $maxThreads")
         sb.appendLine("  ZIP parallelism:${if (zipParallelism > 0) "  $zipParallelism" else "  auto"}")
         sb.appendLine("  ZIP order:      ${if (largestFirst) "largest first" else "argument order"}")
@@ -954,9 +963,22 @@ class KorapXmlTool : Callable<Int> {
                 }
                 krillInputTarPath = tarInputs[0]
                 zipFileNames = zipFileNames!!.filterNot { it in tarInputs }.toTypedArray()
-                if (zipFileNames!!.isEmpty() && standoffMetadata.isEmpty()) {
+                if (zipFileNames!!.isEmpty() && standoffMetadata.isEmpty() && placesDir == null) { // --places is rejected below
                     throw ParameterException(spec.commandLine(),
                         "Updating a Krill tar requires at least one KorAP-XML ZIP or stand-off metadata file with new data")
+                }
+            }
+
+            placesDir?.let { dir ->
+                if (outputFormat != OutputFormat.KRILL || krillInputTarPath != null) {
+                    throw ParameterException(spec.commandLine(),
+                        "--places is only supported for the Krill export from KorAP-XML ZIPs (-t krill), not for other formats or for updating a Krill tar")
+                }
+                placeTables = try {
+                    PlaceTables(dir)
+                } catch (e: IllegalArgumentException) {
+                    System.err.println("ERROR: --places: ${e.message}")
+                    return 1
                 }
             }
 
@@ -1546,6 +1568,10 @@ class KorapXmlTool : Callable<Int> {
     // Stand-off metadata fields keyed by text docid, loaded from <standOff> XML
     // inputs and merged into each text's Krill fields at output time.
     val standoffMetadata: MutableMap<String, MutableList<KrillJsonGenerator.StandoffField>> = HashMap()
+
+    // Places to look up (--places), and the spellings not found there with their number of texts
+    private var placeTables: PlaceTables? = null
+    private val unknownPlaces: ConcurrentHashMap<String, Int> = ConcurrentHashMap()
     val krillCompressedData: ConcurrentHashMap<String, CompressedKrillData> = ConcurrentHashMap()
     val krillCompressionFutures: ConcurrentHashMap<String, java.util.concurrent.Future<*>> = ConcurrentHashMap()
     val krillCompressionStartNanos: ConcurrentHashMap<String, Long> = ConcurrentHashMap()
@@ -2271,6 +2297,9 @@ class KorapXmlTool : Callable<Int> {
                 val missingAvailability = krillMissingAvailabilityCount.get()
                 if (missingAvailability > 0) {
                     LOGGER.warning("Set availability to \"unknown\" for $missingAvailability text(s) with no availability metadata in their text, doc or corpus header")
+                }
+                unknownPlaces.entries.sortedByDescending { it.value }.forEach { (spelling, texts) ->
+                    LOGGER.warning("--places: \"$spelling\" not found in $placesDir ($texts text(s))")
                 }
                 LOGGER.info("Closed krill TAR file: $krillOutputFileName (total texts output: $krillOutputCount)")
             } catch (e: Exception) {
@@ -6647,6 +6676,8 @@ class KorapXmlTool : Callable<Int> {
         headerRoot.firstElement("pubPlace")?.let { placeElement ->
             placeElement.textContent?.trim()?.takeIf { it.isNotEmpty() }?.let { metadata["pubPlace"] = it }
             placeElement.getAttribute("key").takeIf { it.isNotBlank() }?.let { metadata["pubPlaceKey"] = it }
+            // Internal, not a field; a name starting with pubPlace could suppress a region of that name
+            if (placeTables != null) metadata.putIfNotBlank("placeSpelling", PlaceTables.spellingOf(placeElement))
         }
 
         val awards = headerRoot.childElements("note")
@@ -7308,11 +7339,23 @@ class KorapXmlTool : Callable<Int> {
 
         val combinedStandoff = mutableListOf<KrillJsonGenerator.StandoffField>()
         standoffMetadata[textId]?.let { combinedStandoff.addAll(it) }
+        // A place from a stand-off file wins as a whole, rather than being mixed with regions from the tables
+        if (combinedStandoff.none { it.key.startsWith("pubPlace") }) {
+            combinedStandoff.addAll(lookUpPlace(corpusSigle, textData.headerMetadata))
+        }
         corpusXenoData[corpusSigle]?.let { combinedStandoff.addAll(it) }
         docXenoData[docSigle]?.let { combinedStandoff.addAll(it) }
         textXenoData[textId]?.let { combinedStandoff.addAll(it) }
         if (combinedStandoff.isNotEmpty()) {
             textData.standoffFields = combinedStandoff
+        }
+    }
+
+    private fun lookUpPlace(corpusSigle: String, metadata: MutableMap<String, Any>): List<KrillJsonGenerator.StandoffField> {
+        val spelling = metadata["placeSpelling"] as? String ?: return emptyList()
+        return placeTables?.fieldsFor(corpusSigle, spelling) ?: emptyList<KrillJsonGenerator.StandoffField>().also {
+            // The mark is kept with the text, so that it is counted only once if its compression is repeated
+            if (metadata.put("unknownPlace", spelling) == null) unknownPlaces.merge(spelling, 1, Int::plus)
         }
     }
 

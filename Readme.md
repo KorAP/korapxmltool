@@ -58,6 +58,7 @@ Key options for korapxmltool (>= v3.1):
 - `-q`, `--quiet`: Suppress progress output
 - `-D DIR`, `--output-dir DIR`: Output directory
 - `-L DIR`, `--log-dir DIR`: Log directory
+- `--places DIR`: For `-t krill`, look up the publication places of the texts in the tables in `DIR` and add their regions and coordinates (see [Regions and coordinates](#regions-and-coordinates-of-publication-places))
 - `--lemma`: Use lemmas instead of surface forms (when available)
 - `--lemma-only`: Skip loading base tokens, output only lemmas
 
@@ -252,6 +253,33 @@ classifier:
 ./build/bin/korapxmltool -t now app/src/test/resources/rei_sample.zip \
   | docker run --rm -i korap/wiki-taxonomy > rei_sample.wikiDomain.meta.xml
 ```
+
+### Regions and coordinates of publication places
+
+With `--places DIR`, the Krill export looks up the publication place (`<pubPlace>`) of each text in tables, and adds
+the same metadata fields as a stand-off layer of type `places` with the id `pubPlace`:
+
+```shell script
+./build/bin/korapxmltool -t krill -D out/krill --places path/to/tables corpus.zip corpus.spacy.zip
+```
+
+`DIR` contains tab-separated tables in UTF-8. Lines starting with `#` are comments, the first other line names the columns:
+
+- `places.tsv`: `name`, `lat`, `lon` (decimal degrees) and `spellings` (other spellings, separated by `|`). Each further
+  column is a kind of region that the place belongs to, under any name: `county` becomes the field `pubPlaceCounty`.
+- `regions.tsv` (optional): `corpus` (the sigle; without its year it stands for all years) and `title`. Each further
+  column is a kind of region that the whole corpus stands for. It takes precedence over the regions of its places.
+
+```
+name	lat	lon	spellings	county
+Iași	47.167	27.600	Iaşi|Jassy	Iași
+```
+
+This results in `pubPlaceCounty` (`type:string`), and in `pubPlaceLat` and `pubPlaceLon` (`type:integer`, in thousandths
+of a degree). Texts without a place of their own inherit it from the document or corpus. Names and spellings have to match
+exactly, apart from white space and the Unicode encoding of diacritics. Unknown ones are listed in the log file with their
+number of texts; these texts get no such fields. If a stand-off file also assigns a place to a text, it wins.
+Invalid tables are an error. `--places` cannot be used for updating a Krill tar or with other output formats.
 
 ### Updating an existing Krill tar (merge mode)
 
