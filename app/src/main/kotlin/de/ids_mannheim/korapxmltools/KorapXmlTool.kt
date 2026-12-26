@@ -82,6 +82,7 @@ internal fun mergeNamedEntities(values: List<String?>, sorted: Boolean = false):
 
 // CoNLL-U (.conllu) and CoNLL-U Plus (.conllup) input files
 private val CONLLU_EXTENSION = Regex("\\.conllup?$")
+private const val MAX_LOSS_EXAMPLES = 5
 private val CONLLU_FILE_NAME = Regex(".*\\.conllup?$")
 
 @Command(
@@ -867,6 +868,8 @@ class KorapXmlTool : Callable<Int> {
         var oldErr: java.io.PrintStream? = null
         var addedFileHandler: java.util.logging.FileHandler? = null
         var errPs: java.io.PrintStream? = null
+        val previousUncaughtHandler = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { thread, t -> noteUnexpectedLoss(thread.name, t) }
 
         try {
             val handler = ConsoleHandler()
@@ -1135,8 +1138,14 @@ class KorapXmlTool : Callable<Int> {
             LOGGER.info("Processing zip files: " + zipFileNames!!.joinToString(", "))
 
             korapxml2conllu(zipFileNames!!)
-            return 0
+            // Tokens that are still there belong to texts that were not output
+            emptyAnnotationFiles.keys.forEach { if (!tokens[it].isNullOrEmpty()) noteEmptyAnnotationFile(it) }
+            return summarizeLosses()
+        } catch (t: Throwable) {
+            stopIfOutOfMemory("main thread", t)
+            throw t
         } finally {
+            Thread.setDefaultUncaughtExceptionHandler(previousUncaughtHandler)
             if (System.getProperty("korapxmltool.test") == "true") {
                 if (oldErr != null) {
                     System.setErr(oldErr)
@@ -1153,6 +1162,67 @@ class KorapXmlTool : Callable<Int> {
     }
 
     private val LOGGER: Logger = Logger.getLogger(KorapXmlTool::class.java.name)
+
+    // The user's stderr: System.err itself is redirected to the log file in Krill and annotation runs
+    private val consoleErr: java.io.PrintStream = System.err
+    private val lossCount = AtomicInteger(0)
+    private val lossExamples = java.util.concurrent.ConcurrentLinkedQueue<String>()
+    private val outOfMemoryLock = Any()
+
+    /**
+     * Records a text, layer or header that is missing from the output because of an error, which
+     * makes the exit code non-zero (see [summarizeLosses]). Does not return if [t] is an OutOfMemoryError.
+     */
+    private fun noteLoss(what: String, t: Throwable) {
+        stopIfOutOfMemory(what, t)
+        if (lossCount.incrementAndGet() <= MAX_LOSS_EXAMPLES) lossExamples.add("$what (${t.message ?: t})")
+    }
+
+    /** Like [noteLoss], for errors that no other handler has logged. */
+    private fun noteUnexpectedLoss(what: String, t: Throwable) {
+        noteLoss(what, t)
+        LOGGER.severe("Unexpected error in $what: $t")
+        t.printStackTrace()
+    }
+
+    /** Prints a summary of the recorded losses to stderr and the log file and returns the exit code. */
+    private fun summarizeLosses(): Int {
+        val count = lossCount.get()
+        if (count == 0) return 0
+        printError("ERROR: The output is incomplete, $count error(s) while processing texts or layers: " +
+            lossExamples.joinToString("; ") + if (count > lossExamples.size) "; ..." else "")
+        return 1
+    }
+
+    private fun printError(message: String) = setOf(consoleErr, System.err).forEach { it.println(message) }
+
+    // Encoded in advance because there may be no memory left for it when it is needed
+    private val outOfMemoryMessage = ("\nERROR: Out of memory. Stopped, the output is incomplete. Set KORAPXMLTOOL_XMX to a " +
+        "larger Java heap (currently ${Runtime.getRuntime().maxMemory() shr 20}m) and try again.\n").toByteArray()
+
+    /**
+     * Ends the process if [t] is or was caused by an OutOfMemoryError: other threads may have lost
+     * data or died as well, so nothing can be relied on any more. Uses halt() because the shutdown
+     * hooks could block on locks held by this or other threads, and allocates nothing before the message is out.
+     */
+    private fun stopIfOutOfMemory(what: String, t: Throwable) {
+        var error: Throwable? = t
+        while (error != null && error !is OutOfMemoryError) error = error.cause
+        if (error == null) return
+        synchronized(outOfMemoryLock) {
+            try {
+                consoleErr.write(outOfMemoryMessage, 0, outOfMemoryMessage.size)
+                consoleErr.flush()
+                if (System.err !== consoleErr) {
+                    System.err.write(outOfMemoryMessage, 0, outOfMemoryMessage.size)
+                    System.err.flush()
+                }
+                printError("Out of memory in $what: ${error.message}")
+            } finally {
+                Runtime.getRuntime().halt(1)
+            }
+        }
+    }
 
     // Helper function to write output to file or stdout
     internal fun usesSizeBasedTextProgress(): Boolean =
@@ -1823,7 +1893,11 @@ class KorapXmlTool : Callable<Int> {
                         while (true) {
                             val (text, task) = writeQueue.take()
                             if (text.isEmpty() && task == null) break  // poison pill
-                            parseAndWriteAnnotatedConllu(text, task)
+                            try {
+                                parseAndWriteAnnotatedConllu(text, task)
+                            } catch (t: Throwable) {
+                                noteUnexpectedLoss("annotation of ${task?.docId}", t)
+                            }
                         }
                     } catch (e: InterruptedException) {
                         Thread.currentThread().interrupt()
@@ -1956,6 +2030,9 @@ class KorapXmlTool : Callable<Int> {
             )
         }
 
+        } catch (t: Throwable) {
+            stopIfOutOfMemory("main thread", t) // before waiting for the workers below
+            throw t
         } finally {
         // Signal work-stealing scheduler that all foundries have been submitted
         if (workStealingSchedulerActive) {
@@ -2027,6 +2104,7 @@ class KorapXmlTool : Callable<Int> {
                         }
                     }
                 } catch (e: Exception) {
+                    noteLoss(targetZipFileName ?: "output ZIP", e)
                     LOGGER.severe("ERROR closing ZIP file: ${e.message}")
                     e.printStackTrace()
                 }
@@ -2144,6 +2222,7 @@ class KorapXmlTool : Callable<Int> {
                             noteKrillOutputProgress()
                             incrementalProgressBar?.step()
                         } catch (e: Exception) {
+                            noteLoss(textId, e)
                             LOGGER.severe("ERROR writing $textId to TAR: ${e.message}")
                             e.printStackTrace()
                         }
@@ -2195,6 +2274,7 @@ class KorapXmlTool : Callable<Int> {
                 }
                 LOGGER.info("Closed krill TAR file: $krillOutputFileName (total texts output: $krillOutputCount)")
             } catch (e: Exception) {
+                noteLoss(krillOutputFileName ?: "Krill output", e)
                 LOGGER.severe("ERROR generating krill output: ${e.message}")
                 e.printStackTrace()
             }
@@ -2288,7 +2368,7 @@ class KorapXmlTool : Callable<Int> {
                     try {
                         val zipFile = openZipFile(zipPath)
                         val entries = zipFile.entries.toList()
-                            .filter { !it.isDirectory && it.name.matches(Regex(".*(data|tokens|structure|morpho|dependency|sentences|constituency|header|$NAMED_ENTITY_FILES)\\.xml$")) }
+                            .filter { !it.isDirectory && it.name.matches(Regex(".*((?<!meta)data|tokens|structure|morpho|dependency|sentences|constituency|header|$NAMED_ENTITY_FILES)\\.xml$")) }
                         
                         val entriesByTextId = entries.groupBy { getTextIdFromPath(it.name) }
                         
@@ -2299,8 +2379,7 @@ class KorapXmlTool : Callable<Int> {
                         // Only include actual text IDs (not corpus/doc level header IDs)
                         zipInventory[zipPath] = entries
                             .filter { !it.name.contains("header.xml") }
-                            .map { getTextIdFromPath(it.name) }
-                            .toMutableSet()
+                            .mapTo(ConcurrentHashMap.newKeySet()) { getTextIdFromPath(it.name) }
                         
                         // Use appropriate wording: base ZIP contains texts, annotation foundries have annotations on texts
                         if (zipFoundry == "base") {
@@ -2309,13 +2388,16 @@ class KorapXmlTool : Callable<Int> {
                             LOGGER.info("  $zipPath has annotations on $textCount texts")
                         }
                         FoundryData(zipFile, zipPath, zipFoundry, entriesByTextId)
-                    } catch (e: Exception) {
-                        LOGGER.severe("Failed to open ZIP $zipPath: ${e.message}")
+                    } catch (t: Throwable) {
+                        noteLoss(zipPath, t)
+                        LOGGER.severe("Failed to open ZIP $zipPath: ${t.message}")
                         null
                     }
                 }
             }
             
+            executor.shutdown()
+
             // Collect results
             futures.forEach { future ->
                 val foundryData = future.get()
@@ -2323,8 +2405,6 @@ class KorapXmlTool : Callable<Int> {
                     foundryDataList.add(foundryData)
                 }
             }
-            
-            executor.shutdown()
             
             // Get all unique text IDs across all foundries, sorted
             // Count only texts with data.xml (the actual text content)
@@ -2365,7 +2445,11 @@ class KorapXmlTool : Callable<Int> {
             // Start workers
             repeat(maxThreads) {
                 entryExecutor?.execute {
-                    workStealingWorker()
+                    try {
+                        workStealingWorker()
+                    } catch (t: Throwable) {
+                        noteUnexpectedLoss("Krill worker", t)
+                    }
                 }
             }
             LOGGER.info("Started $maxThreads work-stealing workers")
@@ -2465,6 +2549,7 @@ class KorapXmlTool : Callable<Int> {
                 collectKrillMetadata(docId, headerRoot)
             }
         } catch (e: Exception) {
+            noteLoss(headerEntry.name, e)
             LOGGER.warning("Error processing header ${headerEntry.name}: ${e.message}")
         }
     }
@@ -2516,8 +2601,9 @@ class KorapXmlTool : Callable<Int> {
                 val zipFile = try {
                     openZipFile(zipPath)
                 } catch (e: Exception) {
+                    noteLoss(zipPath, e)
                     LOGGER.severe("Failed to open ZIP $zipPath: ${e.message}")
-                    return 1
+                    return summarizeLosses()
                 }
                 val mergeZip = MergeZip(zipPath, zipFoundry, zipFile)
                 mergeZips.add(mergeZip)
@@ -2617,12 +2703,13 @@ class KorapXmlTool : Callable<Int> {
                 LOGGER.warning("${stats.tooLarge.size} text(s) too large to patch were copied unchanged: " +
                     stats.tooLarge.sorted().joinToString(" "))
             }
+            emptyAnnotationFiles.keys.forEach { noteEmptyAnnotationFile(it) } // only texts with tokens are in a tar
             LOGGER.info(
                 "Krill tar update complete: ${stats.entries} entries " +
                     "(${stats.patched - stats.tooLarge.size} updated, " +
                     "${stats.copied + stats.tooLarge.size} copied unchanged) -> ${outputTar.path}"
             )
-            return 0
+            return summarizeLosses()
         } finally {
             mergeZips.forEach { mz ->
                 try {
@@ -2764,6 +2851,7 @@ class KorapXmlTool : Callable<Int> {
                     }
                 }
             } catch (t: Throwable) {
+                noteLoss("$textId in $foundry", t)
                 LOGGER.warning("Failed to process text $textId in $foundry: ${t.message}")
             } finally {
                 taskCount.decrementAndGet()
@@ -3309,6 +3397,7 @@ class KorapXmlTool : Callable<Int> {
             outputTexts
         }
         if (!claims.add(docId)) return false
+        if (!tokens[docId].isNullOrEmpty()) noteEmptyAnnotationFile(docId)
         return try {
             processText(docId, foundry)
             noteFirstTextOutput(docId)
@@ -3354,6 +3443,8 @@ class KorapXmlTool : Callable<Int> {
             entryExecutor!!.execute {
                 try {
                     task()
+                } catch (t: Throwable) {
+                    noteUnexpectedLoss("streaming worker", t)
                 } finally {
                     streamEntriesInFlight.decrementAndGet()
                     permits?.release()
@@ -3547,6 +3638,7 @@ class KorapXmlTool : Callable<Int> {
                         // Update watermark after completing this text
                         foundryWatermarks[foundry] = textId
                     } catch (t: Throwable) {
+                        noteLoss("$textId in $foundry", t)
                         LOGGER.warning("Failed to process text $textId in $foundry: ${t.message}")
                     } finally {
                         taskCount.decrementAndGet()
@@ -3601,6 +3693,7 @@ class KorapXmlTool : Callable<Int> {
                         }
                         foundryWatermarks[foundry] = textId
                     } catch (t: Throwable) {
+                        noteLoss(textId, t)
                         LOGGER.warning("Failed to process text $textId: ${t.message}")
                     } finally {
                         latch.countDown()
@@ -3657,6 +3750,7 @@ class KorapXmlTool : Callable<Int> {
                 try {
                     task.run()
                 } catch (t: Throwable) {
+                    noteLoss("${task.textId} in ${task.foundry}", t)
                     LOGGER.warning("Work-stealing worker failed on task: ${t.message}")
                 }
             } else {
@@ -3724,7 +3818,15 @@ class KorapXmlTool : Callable<Int> {
         }
 
         try {
-            if (zipEntry.name.matches(Regex(".*(data|tokens|structure|morpho|dependency|sentences|constituency|$NAMED_ENTITY_FILES)\\.xml$"))) {
+            if (zipEntry.name.matches(Regex(".*((?<!meta)data|tokens|structure|morpho|dependency|sentences|constituency|$NAMED_ENTITY_FILES)\\.xml$"))) {
+                 if (isEmptyAnnotationEntry(zipPath, zipEntry)) {
+                     LOGGER.warning("Ignoring empty annotation file ${zipEntry.name}")
+                     val textId = getTextIdFromPath(zipEntry.name)
+                     if (siglePattern == null || Regex(siglePattern!!).containsMatchIn(textId)) {
+                         emptyAnnotationFiles.merge(textId, zipEntry.name) { others, name -> "$others, $name" }
+                     }
+                     return
+                 }
                  val isStructure = zipEntry.name.endsWith("structure.xml")
                  val needsDom = isStructure && (extractAttributesRegex.isNotEmpty() || outputFormat == OutputFormat.KRILL)
                  val isConstituency = zipEntry.name.endsWith("constituency.xml")
@@ -3755,12 +3857,17 @@ class KorapXmlTool : Callable<Int> {
                         }
                     }
                 } catch (e: SAXParseException) {
+                    noteLoss(zipEntry.name, e)
                     LOGGER.warning("Error parsing file: " + zipEntry.name + " " + e.message)
                     return
                 }
 
                 doc.documentElement.normalize()
                 val docId: String = doc.documentElement.getAttribute("docid")
+                if (docId.isEmpty()) {
+                    noteLoss(zipEntry.name, IllegalStateException("no docid attribute"))
+                    return
+                }
                 if (siglePattern != null && !Regex(siglePattern!!).containsMatchIn(docId)) {
                     return
                 }
@@ -3934,7 +4041,7 @@ class KorapXmlTool : Callable<Int> {
                 // Mark text as processed from this ZIP for incremental output
                 if (outputFormat == OutputFormat.KRILL) {
                     // Mark this text as processed from this ZIP (writer thread will scan periodically)
-                    processedTextsPerZip.getOrPut(zipPath) { mutableSetOf() }.add(docId)
+                    processedTextsPerZip.getOrPut(zipPath) { ConcurrentHashMap.newKeySet() }.add(docId)
                 }
 
                 val morphoRequired = when {
@@ -4041,10 +4148,27 @@ class KorapXmlTool : Callable<Int> {
                 }
             }
         } catch (e: Exception) {
+            noteLoss(zipEntry.name, e)
             e.printStackTrace()
         } finally {
             noteZipEntryProgress(zipPath, zipEntry)
         }
+    }
+
+    /**
+     * Zero-byte annotation files are what some annotation tools leave for texts without tokens
+     * (thousands in Wikipedia corpora), so they are no error. Zero-byte files in a base ZIP are.
+     */
+    private fun isEmptyAnnotationEntry(zipPath: String, zipEntry: ReadableZipEntry): Boolean =
+        zipEntry.size == 0L && getFoundryFromZipFileName(zipPath) != "base" &&
+            !zipEntry.name.matches(Regex(".*(data\\.xml|/(base|struct)/[^/]+)$")) // base ZIP with a dot in its name
+
+    // Text id -> its zero-byte annotation files, until it is known whether the text has tokens
+    private val emptyAnnotationFiles = ConcurrentHashMap<String, String>()
+
+    /** To be called for texts with tokens: their annotations must not be empty. */
+    private fun noteEmptyAnnotationFile(textId: String) {
+        emptyAnnotationFiles.remove(textId)?.let { noteLoss(it, IllegalStateException("empty file, but the text has tokens")) }
     }
 
     private fun processXmlEntryStax(zipPath: String, zipEntry: ReadableZipEntry, foundry: String, _foundry: String, waitForMorpho: Boolean) {
@@ -4061,6 +4185,7 @@ class KorapXmlTool : Callable<Int> {
             if (filterReader != null) factory.createXMLStreamReader(filterReader)
             else factory.createXMLStreamReader(inputStream, "UTF-8")
         } catch (e: Exception) {
+            noteLoss(zipEntry.name, e)
             LOGGER.warning("Error creating StAX reader: " + zipEntry.name + " " + e.message)
             filterReader?.close() ?: inputStream.close()
             return
@@ -4076,7 +4201,10 @@ class KorapXmlTool : Callable<Int> {
                 }
             }
 
-            if (docId == null) return
+            if (docId.isNullOrEmpty()) {
+                noteLoss(zipEntry.name, IllegalStateException("no docid attribute"))
+                return
+            }
             if (siglePattern != null && !Regex(siglePattern!!).containsMatchIn(docId)) return
 
             val fileName = entryFileName
@@ -4195,7 +4323,7 @@ class KorapXmlTool : Callable<Int> {
             }
             
             if (outputFormat == OutputFormat.KRILL) {
-                processedTextsPerZip.getOrPut(zipPath) { mutableSetOf() }.add(docId)
+                processedTextsPerZip.getOrPut(zipPath) { ConcurrentHashMap.newKeySet() }.add(docId)
             }
             
             val surfaceTextOutput =
@@ -4225,6 +4353,7 @@ class KorapXmlTool : Callable<Int> {
             }
 
         } catch (e: Exception) {
+            noteLoss(zipEntry.name, e)
             LOGGER.warning("Error processing StAX entry ${zipEntry.name}: ${e.message}")
             e.printStackTrace()
         } finally {
@@ -5065,6 +5194,7 @@ class KorapXmlTool : Callable<Int> {
                 }
             }
         } catch (e: Exception) {
+            noteLoss("spans of $docId", e)
             LOGGER.warning("Error parsing spans for $docId: ${e.message}")
         }
         return list.toTypedArray()
@@ -5593,6 +5723,7 @@ class KorapXmlTool : Callable<Int> {
                     conlluColumns = try {
                         ConlluColumns.fromHeader(line)
                     } catch (e: IllegalArgumentException) {
+                        noteLoss("annotation of $docId", e)
                         LOGGER.severe("Skipping annotated output for $docId: ${e.message}")
                         return
                     }
@@ -5760,6 +5891,7 @@ class KorapXmlTool : Callable<Int> {
             val written = docsWrittenToZip.incrementAndGet()
             if (!quiet) progressBar?.step()
         } catch (e: Exception) {
+            noteLoss("$docId/morpho.xml", e)
             LOGGER.severe("ERROR generating/writing morpho.xml: ${e.message}")
             e.printStackTrace()
         }
@@ -5799,6 +5931,7 @@ class KorapXmlTool : Callable<Int> {
                     }
                 }
             } catch (e: Exception) {
+                noteLoss("$docId/dependency.xml", e)
                 LOGGER.severe("ERROR generating/writing dependency.xml: ${e.message}")
                 e.printStackTrace()
             }
@@ -5823,6 +5956,7 @@ class KorapXmlTool : Callable<Int> {
                     }
                 }
             } catch (e: Exception) {
+                noteLoss("$docId/ne.xml", e)
                 LOGGER.severe("ERROR generating/writing ne.xml: ${e.message}")
                 e.printStackTrace()
             }
@@ -7097,9 +7231,10 @@ class KorapXmlTool : Callable<Int> {
         incrementalOutputScheduler?.scheduleAtFixedRate({
             try {
                 scanAndOutputCompleteTexts()
-            } catch (e: Exception) {
-                LOGGER.severe("Error in incremental writer: ${e.message}")
-                e.printStackTrace()
+            } catch (t: Throwable) {
+                noteLoss("incremental writer", t)
+                LOGGER.severe("Error in incremental writer: ${t.message}")
+                t.printStackTrace()
             }
         }, 500, 500, java.util.concurrent.TimeUnit.MILLISECONDS)
 
@@ -7128,9 +7263,11 @@ class KorapXmlTool : Callable<Int> {
             updatePeakCounter(krillPeakCompressedPending, krillCompressedData.size)
             updatePeakCounter(krillPeakReadyQueueDepth, readyKrillTextIds.size)
             LOGGER.finer("Compressed text $textId (${compressedData.size} bytes), released raw data")
-        } catch (e: Exception) {
-            LOGGER.severe("ERROR compressing $textId: ${e.message}")
-            e.printStackTrace()
+        } catch (t: Throwable) {
+            // No loss yet: the finalization tries the text again (outputKrillText)
+            stopIfOutOfMemory(textId, t)
+            LOGGER.severe("ERROR compressing $textId: ${t.message}")
+            t.printStackTrace()
         } finally {
             krillCompressionFutures.remove(textId)
             krillCompressionStartNanos.remove(textId)
@@ -7213,6 +7350,7 @@ class KorapXmlTool : Callable<Int> {
             }
             return
         }
+        noteEmptyAnnotationFile(textId)
 
         val executor = compressionExecutor
         val future = if (executor != null && !executor.isShutdown) {
@@ -7291,6 +7429,7 @@ class KorapXmlTool : Callable<Int> {
                             outputCount++
                             LOGGER.fine("Output text $textId (processed by ${relevantZips.size} ZIPs, ${krillData.size} raw pending)")
                         } catch (e: IOException) {
+                            noteLoss(textId, e)
                             LOGGER.warning("Cannot output text $textId: stream closed")
                             tarStreamOpen = false
                             break
@@ -7553,9 +7692,10 @@ class KorapXmlTool : Callable<Int> {
 
             // Free memory: remove text data from all data structures after successful output
             freeTextMemory(textId)
-        } catch (e: Exception) {
-            LOGGER.severe("ERROR outputting Krill JSON for $textId: ${e.message}")
-            e.printStackTrace()
+        } catch (t: Throwable) {
+            noteLoss(textId, t)
+            LOGGER.severe("ERROR outputting Krill JSON for $textId: ${t.message}")
+            t.printStackTrace()
         }
     }
 

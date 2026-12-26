@@ -169,9 +169,9 @@ class KrillTarMerger(
         return try {
             recompress(patchFn(json), compression)
         } catch (e: OutOfMemoryError) {
-            // String/array length limits, not an exhausted heap
-            val msg = e.message ?: ""
-            if (msg.contains("Java heap space") || msg.contains("GC overhead")) throw e
+            // String/array length limits, not exhausted memory (heap, metaspace, ... or no message at all)
+            val msg = e.message ?: throw e
+            if (!msg.contains(Regex("(array|string) (size|length)|required length", RegexOption.IGNORE_CASE))) throw e
             tooLarge(msg)
         }
     }

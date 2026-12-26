@@ -69,6 +69,14 @@ For the wrapper scripts in `build/bin/`, you can configure the JVM and model pat
 - `KORAPXMLTOOL_XMX`: Maximum Java heap memory size (e.g., `16g`, `500g`). (Default: auto-detected based on available system memory, input size, and workload type)
 - `KORAPXMLTOOL_JAVA_OPTS`: Additional Java options (e.g., `-XX:+UseG1GC`).
 
+## Exit codes
+
+- `0`: Success. Texts without tokens (which a Krill export skips), empty (zero-byte) annotation files of such texts and texts for which an annotation ZIP has no entry are no errors.
+- `1`: Error. This includes runs that went through to the end but could not process some texts, annotation layers or headers, e.g. because of broken XML. Their number and the first few of them are printed to stderr and to the log file. When Java runs out of memory, the run stops immediately: set `KORAPXMLTOOL_XMX` to a higher value and repeat it.
+- `2`: Invalid command line options.
+
+After an error, the output file is left in place, but it is incomplete. In a makefile, use `.DELETE_ON_ERROR:` so that `make` does not take it for finished in the next run.
+
 ## Conversion to [CoNLL-U format](https://universaldependencies.org/format.html)
 
 ```shell script
